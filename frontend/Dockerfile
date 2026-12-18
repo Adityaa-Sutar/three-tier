@@ -1,27 +1,24 @@
-# ---------- Stage 1: Build React static assets ----------
-FROM node:22-alpine AS builder
+# Simple single-stage Node.js Dockerfile (no Nginx needed)
+FROM node:22-alpine
 
 WORKDIR /app
 
+# Install dependencies first to leverage Docker layer caching
 COPY package*.json ./
 RUN npm install
 
-COPY index.html vite.config.js ./
-COPY src ./src
+# Copy the React source code
+COPY . .
 
-# Produces optimized static HTML/JS/CSS in /app/dist
+# Point the React build to the backend API exposed on localhost:5000
+ARG VITE_API_URL=http://localhost:5000/api
+ENV VITE_API_URL=$VITE_API_URL
+
+# Build the production React bundle into /app/dist
 RUN npm run build
 
-# ---------- Stage 2: Serve static files with Nginx ----------
-FROM nginx:1.27-alpine
+# Document the port Vite preview listens on
+EXPOSE 3000
 
-# Replace default Nginx config with SPA routing + /api reverse proxy
-COPY nginx.conf /etc/nginx/conf.d/default.conf
-
-# Copy only the compiled static assets from Stage 1
-COPY --from=builder /app/dist /usr/share/nginx/html
-
-EXPOSE 80
-
-CMD ["nginx", "-g", "daemon off;"]
-
+# Serve the built React app on all network interfaces inside the container
+CMD ["npm", "run", "preview", "--", "--host", "0.0.0.0", "--port", "3000"]

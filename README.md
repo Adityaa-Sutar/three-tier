@@ -11,24 +11,19 @@ When you run this app with Docker Compose, three containers run on a shared priv
 ```text
 Browser (http://localhost:3000)
    │
-   ▼
-┌─────────────────────────────────────────┐
-│  frontend (Nginx, port 3000 -> 80)      │
-│  • Serves React static build (/dist)    │
-│  • Proxies /api/* ──────────────────────┼──► ┌──────────────────────────────┐
-└─────────────────────────────────────────┘    │  backend (Node/Express :5000)│
-                                               │  • REST API (/api/todos)     │
-                                               │  • Connects via DB_HOST=db ──┼──► ┌───────────────────────┐
-                                               └──────────────────────────────┘    │  db (MySQL 8.0 :3306) │
-                                                                                   │  • Volume: mysql_data │
-                                                                                   └───────────────────────┘
+   ├──► frontend (Node + Vite preview, port 3000:3000)
+   │      • Serves the compiled React app (/app/dist)
+   │
+   └──► backend (Node + Express, port 5000:5000)
+          • REST API (/api/todos)
+          • Connects via DB_HOST=db ──► db (MySQL 8.0, port 3306)
+                                           • Volume: mysql_data
 ```
 
-### Why this architecture matters in real-world Docker deployments
+### Key Docker concepts in this setup
 1. **Service Discovery via DNS**: Inside Docker Compose, containers talk to each other by **service name**, not `localhost`.
    - `backend` connects to MySQL at `DB_HOST=db` (not `localhost`).
-   - `frontend` (Nginx) proxies `/api/` to `http://backend:5000` (not `localhost:5000`).
-2. **Reverse Proxy Pattern**: Because the React app runs inside the user's browser, it calls relative `/api/todos` URLs on the same origin (`http://localhost:3000/api/todos`). Nginx forwards those requests internally to `backend:5000`. That avoids CORS headaches and hides internal container ports.
+2. **Browser-to-Backend Communication**: Your React app runs inside your browser (outside Docker), so it calls the backend API at `http://localhost:5000/api` (`VITE_API_URL`), with CORS enabled on the backend (`CORS_ORIGIN=http://localhost:3000`).
 3. **Persistent Data**: Containers are ephemeral (destroyed when removed), so MySQL stores its files in a **named Docker volume** (`mysql_data`). Your todos survive container restarts and rebuilds.
 
 ---
@@ -56,9 +51,8 @@ todo-node-app/
 │   │   ├── main.jsx
 │   │   └── styles.css
 │   ├── .dockerignore
-│   ├── Dockerfile           # Multi-stage build (Node builder -> Nginx runtime)
+│   ├── Dockerfile           # Simple Node.js Dockerfile (no Nginx needed)
 │   ├── index.html
-│   ├── nginx.conf           # SPA routing + /api proxy to backend
 │   ├── package.json
 │   └── vite.config.js
 ├── db/
@@ -116,27 +110,24 @@ Key Docker lessons here:
 - **`USER node`**: Avoids running the Node process as `root` inside the container (security best practice).
 - **`.dockerignore`**: Prevents copying local `node_modules`, `.env`, or test files into the Docker build context.
 
-### B. `frontend/Dockerfile` (Multi-Stage Build)
+### B. `frontend/Dockerfile` (Beginner-Friendly Node Setup)
 ```dockerfile
-# Stage 1: Build React static assets
-FROM node:22-alpine AS builder
+FROM node:22-alpine
 WORKDIR /app
 COPY package*.json ./
 RUN npm install
-COPY index.html vite.config.js ./
-COPY src ./src
+COPY . .
+ARG VITE_API_URL=http://localhost:5000/api
+ENV VITE_API_URL=$VITE_API_URL
 RUN npm run build
-
-# Stage 2: Serve static files with Nginx
-FROM nginx:1.27-alpine
-COPY nginx.conf /etc/nginx/conf.d/default.conf
-COPY --from=builder /app/dist /usr/share/nginx/html
-EXPOSE 80
-CMD ["nginx", "-g", "daemon off;"]
+EXPOSE 3000
+CMD ["npm", "run", "preview", "--", "--host", "0.0.0.0", "--port", "3000"]
 ```
 Key Docker lessons here:
-- **Why Multi-Stage?**: Building React requires Node.js and Vite (`node_modules` can be hundreds of MB). Serving the built `dist/` folder only requires Nginx (~45 MB total). Stage 2 copies **only** `/app/dist` from Stage 1 (`--from=builder`), discarding Node and all build tools from the final image.
-- **`daemon off;`**: Docker containers stay alive only as long as their main process runs in the foreground. `daemon off;` keeps Nginx in the foreground.
+- **Single-stage Node image**: Uses the same `node:22-alpine` base image as the backend—no extra `nginx.conf` required while learning.
+- **`ARG` + `ENV` for Vite**: Vite bakes `VITE_*` variables into the JavaScript bundle during `npm run build`, so `VITE_API_URL` is passed at build time via `docker-compose.yml`.
+- **`--host 0.0.0.0`**: By default, Vite only listens on `127.0.0.1` inside the container, which blocks Docker port forwarding. `--host 0.0.0.0` lets your browser reach it on `http://localhost:3000`.
+- **Next step for production**: Once you're comfortable with Docker, you can swap `vite preview` for a multi-stage build with `nginx:alpine` to shrink the image size and serve static files faster.
 
 ### C. `docker-compose.yml`
 Key Docker Compose lessons here:

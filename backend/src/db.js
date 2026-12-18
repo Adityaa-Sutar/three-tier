@@ -6,6 +6,7 @@ const dbConfig = {
   user: process.env.DB_USER || 'todo_user',
   password: process.env.DB_PASSWORD || 'todo_password',
   database: process.env.DB_NAME || 'todo_app',
+  allowPublicKeyRetrieval: process.env.DB_ALLOW_PUBLIC_KEY_RETRIEVAL !== 'false',
   waitForConnections: true,
   connectionLimit: 10,
   queueLimit: 0,
